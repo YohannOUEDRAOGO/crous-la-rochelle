@@ -36,7 +36,7 @@ ABSENCE_MIN_MINUTES = 10
 # Au-delà de ce nombre d'alertes dans un même passage, on envoie un seul résumé.
 MAX_ALERTES_PAR_PASSAGE = 5
 # On oublie les logements absents depuis plus longtemps que ça (taille du fichier).
-OUBLI_APRES_JOURS = 60
+OUBLI_APRES_JOURS = 10
 
 # =======================================
 
