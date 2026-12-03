@@ -151,10 +151,13 @@
 "48:946": 1796306894.4268305
 },
 "alerte_aucune_phase": false,
+"debut_panne": null,
 "en_ligne": {
 "48:542": 1796306894.4267774
 },
+"panne_signalee": false,
 "phases_init": [
 48
-]
+],
+"signe_de_vie": "2026-12-03"
 }
