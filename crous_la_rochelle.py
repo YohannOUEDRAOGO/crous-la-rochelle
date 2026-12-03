@@ -30,6 +30,14 @@ LON_EST, LAT_SUD = -1.04, 46.11
 PRIX_MAX_EUROS = None   # ex : 450 ; None = pas de limite
 INTERVALLE = 120        # secondes entre deux vérifications
 
+# Un logement qui disparaît puis réapparaît est signalé de nouveau s'il est resté
+# absent au moins ce nombre de minutes (évite les fausses alertes si l'API "clignote").
+ABSENCE_MIN_MINUTES = 10
+# Au-delà de ce nombre d'alertes dans un même passage, on envoie un seul résumé.
+MAX_ALERTES_PAR_PASSAGE = 5
+# On oublie les logements absents depuis plus longtemps que ça (taille du fichier).
+OUBLI_APRES_JOURS = 60
+
 # =======================================
 
 BASE = "https://trouverunlogement.lescrous.fr"
@@ -134,62 +142,101 @@ def decrire(item):
 
 def charger_etat():
     try:
-        return json.loads(ETAT.read_text(encoding="utf-8"))
+        etat = json.loads(ETAT.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"vus": [], "phases_init": [], "alerte_aucune_phase": False}
+        etat = {}
+    maintenant = time.time()
+    # Ancien format : simple liste "vus" -> on considère ces logements comme en ligne
+    if "en_ligne" not in etat:
+        etat["en_ligne"] = {cle: maintenant for cle in etat.get("vus", [])}
+    etat.setdefault("absents", {})
+    etat.setdefault("phases_init", [])
+    etat.setdefault("alerte_aucune_phase", False)
+    etat.pop("vus", None)
+    return etat
+
+
+def sauver_etat(etat):
+    ETAT.write_text(json.dumps(etat, sort_keys=True, indent=0), encoding="utf-8")
 
 
 def main():
     etat = charger_etat()
-    vus = set(etat["vus"])
-    phases_init = set(etat.get("phases_init", []))
-    alerte_aucune_phase = etat.get("alerte_aucune_phase", False)
+    en_ligne = etat["en_ligne"]     # clé -> moment où il est apparu
+    absents = etat["absents"]       # clé -> moment où il a disparu
+    phases_init = set(etat["phases_init"])
     log("Surveillance CROUS La Rochelle démarrée.")
 
     while True:
         try:
+            maintenant = time.time()
             phases = phases_actives()
             if not phases:
                 log("Aucune phase de réservation ouverte en ce moment.")
-                if not alerte_aucune_phase:
+                if not etat["alerte_aucune_phase"]:
                     notifier("CROUS : aucune phase ouverte",
                              "Le script attend l'ouverture d'une nouvelle phase.", priorite=3)
-                    alerte_aucune_phase = True
+                    etat["alerte_aucune_phase"] = True
             else:
-                alerte_aucune_phase = False
+                etat["alerte_aucune_phase"] = False
 
             for phase in phases:
                 pid = phase["id"]
                 items = chercher(phase)
-                cles = {f"{pid}:{i['id']}" for i in items if i.get("id") is not None}
+                actuels = {f"{pid}:{i['id']}": i for i in items if i.get("id") is not None}
 
                 if pid not in phases_init:
                     # Premier passage sur cette phase : on enregistre l'existant sans spammer
-                    vus |= cles
+                    for cle in actuels:
+                        en_ligne[cle] = maintenant
                     phases_init.add(pid)
-                    log(f"Phase « {phase['name']} » : {len(cles)} logement(s) déjà en ligne.")
+                    log(f"Phase « {phase['name']} » : {len(actuels)} logement(s) déjà en ligne.")
                     notifier("Surveillance CROUS active ✅",
-                             f"{phase['name']} : {len(cles)} logement(s) actuellement "
+                             f"{phase['name']} : {len(actuels)} logement(s) actuellement "
                              "à La Rochelle. Tu seras prévenu des nouveaux.", priorite=3)
                     continue
 
-                for item in items:
-                    cle = f"{pid}:{item.get('id')}"
-                    if cle in vus:
+                # 1) Logements qui ont disparu depuis le dernier passage
+                prefixe = f"{pid}:"
+                for cle in [c for c in en_ligne if c.startswith(prefixe) and c not in actuels]:
+                    del en_ligne[cle]
+                    absents[cle] = maintenant
+                    log(f"Disparu : {cle}")
+
+                # 2) Logements nouveaux ou revenus
+                alertes = []
+                for cle, item in actuels.items():
+                    if cle in en_ligne:
                         continue
-                    vus.add(cle)
+                    parti = absents.pop(cle, None)
+                    en_ligne[cle] = maintenant
+                    if parti is not None and maintenant - parti < ABSENCE_MIN_MINUTES * 60:
+                        log(f"Revenu après une courte absence (pas d'alerte) : {cle}")
+                        continue
                     nom, details = decrire(item)
                     lien = FICHE.format(phase=pid, id=item["id"])
-                    log(f"NOUVEAU : {nom} | {details} | {lien}")
-                    notifier(f"🏠 Nouveau logement : {nom}",
-                             details or "La Rochelle", lien)
+                    statut = "De retour" if parti is not None else "Nouveau"
+                    log(f"{statut.upper()} : {nom} | {details} | {lien}")
+                    alertes.append((statut, nom, details, lien))
 
-                log(f"{len(cles)} logement(s) en ligne, aucun autre nouveau.")
+                if len(alertes) > MAX_ALERTES_PAR_PASSAGE:
+                    notifier(f"🏠 {len(alertes)} logements disponibles !",
+                             "Plusieurs logements viennent d'apparaître à La Rochelle.",
+                             BASE + f"/tools/{pid}/search")
+                else:
+                    for statut, nom, details, lien in alertes:
+                        emoji = "🔁" if statut == "De retour" else "🏠"
+                        notifier(f"{emoji} {statut} : {nom}", details or "La Rochelle", lien)
 
-            ETAT.write_text(json.dumps({"vus": sorted(vus),
-                                        "phases_init": sorted(phases_init),
-                                        "alerte_aucune_phase": alerte_aucune_phase}),
-                            encoding="utf-8")
+                log(f"{len(actuels)} logement(s) en ligne, {len(alertes)} alerte(s).")
+
+            # Ménage : on oublie les très vieux absents
+            limite = maintenant - OUBLI_APRES_JOURS * 86400
+            for cle in [c for c, t in absents.items() if t < limite]:
+                del absents[cle]
+
+            etat["phases_init"] = sorted(phases_init)
+            sauver_etat(etat)
         except requests.RequestException as e:
             log(f"Erreur réseau : {e} (nouvel essai au prochain tour)")
         except Exception as e:
