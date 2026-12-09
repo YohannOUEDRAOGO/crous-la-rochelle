@@ -153,7 +153,7 @@
 "48:946": 1796306894.4268305
 },
 "alerte_aucune_phase": false,
-"debut_panne": null,
+"debut_panne": 1796837189.8669217,
 "en_ligne": {},
 "panne_signalee": false,
 "phases_init": [
