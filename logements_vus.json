@@ -12,7 +12,7 @@
 "alerte_aucune_phase": false,
 "debut_panne": 1797466757.647021,
 "en_ligne": {},
-"panne_signalee": false,
+"panne_signalee": true,
 "phases_init": [
 48
 ],
