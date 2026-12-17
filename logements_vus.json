@@ -10,9 +10,9 @@
 "48:686": 1797437420.5678453
 },
 "alerte_aucune_phase": false,
-"debut_panne": 1797466757.647021,
+"debut_panne": null,
 "en_ligne": {},
-"panne_signalee": true,
+"panne_signalee": false,
 "phases_init": [
 48
 ],
