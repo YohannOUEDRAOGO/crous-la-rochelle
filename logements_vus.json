@@ -11,7 +11,7 @@
 "48:542": 1798708038.6319728,
 "48:675": 1798532595.549271
 },
-"panne_signalee": false,
+"panne_signalee": true,
 "phases_init": [
 48
 ],
